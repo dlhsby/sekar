@@ -8,8 +8,8 @@
 #
 # Usage:
 #   cp .env.production.example .env.production   # fill in real secrets
-#   docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
-#   docker compose --env-file .env.production -f docker-compose.prod.yml exec backend npm run migration:run
+#   dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml up -d --build
+#   dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml run --rm backend npm run migration:run:prod
 #
 # All secrets come from .env.production (gitignored). Never bake them into images.
 
@@ -50,7 +50,11 @@ services:
   # S3-compatible object storage for media. Swap for real AWS S3 by leaving
   # these out and pointing the backend's AWS_* vars at the real bucket.
   minio:
-    image: minio/minio:latest
+    # MinIO stopped publishing community images (Oct 2025) and its Docker Hub / Quay repos are gone,
+    # so minio/minio and minio/mc can no longer be pulled. pgsty/silo is a maintained MinIO fork:
+    # same S3 API, same on-disk format (reads an existing minio-data volume as-is), same
+    # MINIO_ROOT_* env, `server` command and bundled `mc`. Pinned — bump deliberately.
+    image: pgsty/silo:RELEASE.2026-12-07T07-00-00Z
     container_name: sekar-minio-prod
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -68,7 +72,7 @@ services:
 
   # One-shot: create the media bucket on first boot, then exit.
   minio-init:
-    image: minio/mc:latest
+    image: pgsty/silo:RELEASE.2026-12-07T07-00-00Z   # bundles mc; no separate client image
     depends_on:
       minio:
         condition: service_healthy
@@ -91,8 +95,12 @@ services:
     image: sekar-backend:prod
     container_name: sekar-backend-prod
     restart: unless-stopped
-    env_file:
-      - .env.production
+    # The ENCRYPTED root .env.production is mounted where load-env.ts looks for it
+    # (/app/.env.<NODE_ENV>); it decrypts in-process with DOTENV_PRIVATE_KEY_PRODUCTION.
+    # Do NOT use env_file here: that injects the raw `encrypted:…` ciphertext into
+    # process.env, and load-env never overrides an already-set variable.
+    volumes:
+      - ./.env.production:/app/.env.production:ro
     environment:
       # Network-internal overrides win over the file so service names resolve.
       NODE_ENV: production
@@ -101,8 +109,7 @@ services:
       REDIS_URL: redis://redis:6379
       AWS_ENDPOINT_URL: http://minio:9000
       AWS_S3_FORCE_PATH_STYLE: "true"
-      # env_file injects the ENCRYPTED .env.production values; load-env.ts decrypts
-      # them at boot using this key (passed through from the deploy environment).
+      # Key for the mounted .env.production (passed through from the deploy environment).
       DOTENV_PRIVATE_KEY_PRODUCTION: ${DOTENV_PRIVATE_KEY_PRODUCTION:?set DOTENV_PRIVATE_KEY_PRODUCTION}
     depends_on:
       postgres:

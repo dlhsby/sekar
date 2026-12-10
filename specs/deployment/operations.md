@@ -38,7 +38,7 @@
 **Production** (on-prem Docker Compose) uses compiled JavaScript migrations (ts-node not available in production image):
 
 ```bash
-docker compose --env-file .env.production -f docker-compose.prod.yml exec backend \
+dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml exec backend \
   npm run migration:run:prod
 ```
 
@@ -65,7 +65,7 @@ npm run migration:run
 
 ```bash
 # Show applied migrations (production on-prem)
-docker compose --env-file .env.production -f docker-compose.prod.yml exec backend \
+dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml exec backend \
   npm run migration:show:prod
 
 # Staging (AWS EC2 — no SSH; port 22 is firewalled. Open a shell via SSM Session Manager)
@@ -82,7 +82,7 @@ npm run migration:show
 
 ```bash
 # Production
-docker compose --env-file .env.production -f docker-compose.prod.yml exec backend \
+dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml exec backend \
   npm run migration:revert:prod
 
 # Development
@@ -96,7 +96,7 @@ npm run migration:revert
 Reference data (rayons, shift definitions, activity types, admin users) — safe to run repeatedly:
 
 ```bash
-docker compose --env-file .env.production -f docker-compose.prod.yml exec \
+dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml exec \
   -e PROD_ADMIN_PASSWORD=<password> \
   -e PROD_SUPERADMIN_PASSWORD=<password> \
   -e PROD_ADMIN_SYSTEM_PASSWORD=<password> \
@@ -132,12 +132,12 @@ npm run db:seed
 ```bash
 # Reference/config data only — idempotent, safe to re-run (plant species,
 # monitoring configs, capacity grid, 1 superadmin). No transaction data.
-docker compose --env-file .env.production -f docker-compose.prod.yml exec backend \
+dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml exec backend \
   npm run db:seed:prod
 
 # Production cold-start essentials (rayons, shifts, kecamatans, 2 admins;
 # passwords from env) — idempotent upsert.
-docker compose --env-file .env.production -f docker-compose.prod.yml exec backend \
+dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml exec backend \
   npm run db:seed:production:prod
 ```
 

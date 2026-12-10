@@ -45,8 +45,10 @@ therefore cannot decrypt backend secrets. Six private keys total:
 > at runtime via `DOTENV_PRIVATE_KEY_STAGING` (fetched from SSM). In production, the encrypted
 > **root `./.env.production`** is the backend's source; `docker-compose.prod.yml` uses it to:
 > (1) populate Postgres/MinIO via `${...}` substitution at compose-parse time (requires
-> plaintext in the deploy environment), and (2) pass encrypted values to the backend container
-> via `env_file`, which decrypts them at runtime. There is no `apps/be/.env.production`.
+> plaintext in the deploy environment), and (2) mount the encrypted file read-only at
+> `/app/.env.production` in the backend container, where `load-env.ts` decrypts it at boot.
+> There is no `apps/be/.env.production`. (Not `env_file`: that injects raw `encrypted:…`
+> ciphertext into `process.env`, which `load-env` never overrides — fixed 2026-12-10.)
 
 The env-var **name** repeats across workspaces but the **value differs**. These are stored as
 **GitHub Environment secrets** (not repo-level), so the same secret name carries a different
@@ -192,9 +194,10 @@ Web and mobile each use their own `apps/{web,mobile}/.env.keys`. `docker-compose
 - **Postgres/MinIO** read `${DATABASE_PASSWORD}` / `${AWS_ACCESS_KEY_ID}` etc. — these need
   *plaintext* at compose-parse time, so deploy through `dotenvx run` (it decrypts the root
   `.env.production` into the deploy shell's environment).
-- **Backend** gets the encrypted values via `env_file: .env.production` and decrypts them
-  in-process (`load-env.ts`) using `DOTENV_PRIVATE_KEY_PRODUCTION`, passed through in its
-  `environment:`.
+- **Backend** gets the encrypted file mounted at `/app/.env.production` (read-only) and decrypts
+  it in-process (`load-env.ts`) using `DOTENV_PRIVATE_KEY_PRODUCTION`, passed through in its
+  `environment:`. Migrations run the same way:
+  `dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml run --rm backend npm run migration:run:prod`.
 - **Web** image build decrypts `apps/web/.env.production` via the BuildKit secret
   `dotenv_private_key` (sourced from `DOTENV_PRIVATE_KEY_PRODUCTION`) with build arg
   `DOTENV_ENV=production`.

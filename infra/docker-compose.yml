@@ -41,7 +41,7 @@ services:
   # web console on :9001. The backend's S3InitService auto-creates the bucket
   # on boot in development; minio-init below also guarantees it (parity w/ prod).
   minio:
-    image: minio/minio:latest
+    image: pgsty/silo:RELEASE.2026-12-07T07-00-00Z   # MinIO fork; minio/* images are no longer published (see docker-compose.prod.yml)
     container_name: sekar-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -64,7 +64,7 @@ services:
 
   # One-shot: create the dev media bucket then exit (idempotent).
   minio-init:
-    image: minio/mc:latest
+    image: pgsty/silo:RELEASE.2026-12-07T07-00-00Z   # bundles mc
     depends_on:
       minio:
         condition: service_healthy
