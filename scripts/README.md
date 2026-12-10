@@ -6,6 +6,21 @@ Utility scripts for development and deployment.
 
 ## Production Deployment
 
+### `set-prod-domain.sh`
+
+**Purpose:** Point the on-prem production stack at its public hostname in one step (single-host
+layout: web + `/api/` + `/socket.io/` on `https://<host>`, docs on `docs.<host>`).
+
+**What it does:** re-encrypts root `CORS_ORIGIN`, web `NEXT_PUBLIC_API_URL`/`NEXT_PUBLIC_WS_URL`,
+mobile `API_BASE_URL` with dotenvx, and rewrites the `server_name`s in `infra/nginx.conf`.
+Idempotent; rejects anything that isn't a bare lowercase hostname.
+
+**Usage:**
+```bash
+./scripts/set-prod-domain.sh sekar.example.go.id
+git diff   # review, commit, then rebuild web + mobile (URLs are baked in at build time)
+```
+
 ### `deploy-production.sh`
 
 **Purpose:** Automated production deployment with pre-flight checks

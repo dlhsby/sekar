@@ -1,6 +1,6 @@
 # Encrypted Secrets (dotenvx)
 
-**Last Updated:** June 19, 2026
+**Last Updated:** December 10, 2026
 
 **Status:** Live for **staging** as of 2026-06-18 — backend + web build and run from encrypted
 env (see §6). Mobile staging encrypted. **Production** env files (root `.env.production` + web +
@@ -45,8 +45,10 @@ therefore cannot decrypt backend secrets. Six private keys total:
 > at runtime via `DOTENV_PRIVATE_KEY_STAGING` (fetched from SSM). In production, the encrypted
 > **root `./.env.production`** is the backend's source; `docker-compose.prod.yml` uses it to:
 > (1) populate Postgres/MinIO via `${...}` substitution at compose-parse time (requires
-> plaintext in the deploy environment), and (2) pass encrypted values to the backend container
-> via `env_file`, which decrypts them at runtime. There is no `apps/be/.env.production`.
+> plaintext in the deploy environment), and (2) mount the encrypted file read-only at
+> `/app/.env.production` in the backend container, where `load-env.ts` decrypts it at boot.
+> There is no `apps/be/.env.production`. (Not `env_file`: that injects raw `encrypted:…`
+> ciphertext into `process.env`, which `load-env` never overrides — fixed 2026-12-10.)
 
 The env-var **name** repeats across workspaces but the **value differs**. These are stored as
 **GitHub Environment secrets** (not repo-level), so the same secret name carries a different
@@ -183,15 +185,19 @@ The per-secret SSM params (`/sekar/staging/DATABASE_PASSWORD`, `JWT_SECRET`,
 
 ### On-prem production box (prepared, not yet deployed)
 No SSM. The single secret the operator supplies is `DOTENV_PRIVATE_KEY_PRODUCTION` (keep it in a
-password manager / a root-only `.env.keys` / a host env var — it's in your local `.env.keys`
-from when the files were encrypted). `docker-compose.prod.yml` is already wired:
+password manager / a root-only `.env.keys` / a host env var). **Where it lives locally:** the root
+`.env.production` was encrypted with the keypair stored in **`apps/be/.env.keys`** (there is no root
+`.env.keys`), so dotenvx run from the root won't find it by itself — export it first:
+`export DOTENV_PRIVATE_KEY_PRODUCTION=$(awk -F= '/^DOTENV_PRIVATE_KEY_PRODUCTION/{gsub(/"/,"",$2);print $2}' apps/be/.env.keys)`.
+Web and mobile each use their own `apps/{web,mobile}/.env.keys`. `docker-compose.prod.yml` is already wired:
 
 - **Postgres/MinIO** read `${DATABASE_PASSWORD}` / `${AWS_ACCESS_KEY_ID}` etc. — these need
   *plaintext* at compose-parse time, so deploy through `dotenvx run` (it decrypts the root
   `.env.production` into the deploy shell's environment).
-- **Backend** gets the encrypted values via `env_file: .env.production` and decrypts them
-  in-process (`load-env.ts`) using `DOTENV_PRIVATE_KEY_PRODUCTION`, passed through in its
-  `environment:`.
+- **Backend** gets the encrypted file mounted at `/app/.env.production` (read-only) and decrypts
+  it in-process (`load-env.ts`) using `DOTENV_PRIVATE_KEY_PRODUCTION`, passed through in its
+  `environment:`. Migrations run the same way:
+  `dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml run --rm backend npm run migration:run:prod`.
 - **Web** image build decrypts `apps/web/.env.production` via the BuildKit secret
   `dotenv_private_key` (sourced from `DOTENV_PRIVATE_KEY_PRODUCTION`) with build arg
   `DOTENV_ENV=production`.
@@ -203,9 +209,20 @@ export DOTENV_PRIVATE_KEY_PRODUCTION=<from your .env.keys>
 dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml up -d --build
 ```
 
-Before go-live, finalize real values (the generated starters cover DB/JWT/MinIO secrets; set the
-real domain): `dotenvx set CORS_ORIGIN "https://<prod-domain>" -f .env.production`, and the
-matching `NEXT_PUBLIC_*` in `apps/web/.env.production` + `API_BASE_URL` in `apps/mobile/.env.production`.
+**Secrets:** #497 blanked the starter secrets; they were regenerated 2026-12-10 (random hex, so no
+`$` can trip compose interpolation): `DATABASE_PASSWORD`, `JWT_SECRET`, `JWT_REFRESH_SECRET`,
+`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` (= MinIO root creds), `SEED_SUPERADMIN_PASSWORD`.
+Read one with `dotenvx get <KEY> -f .env.production`. Sanity check with the key exported:
+`dotenvx run -q -f .env.production -- docker compose -f docker-compose.prod.yml config -q`.
+
+**Domain (single host):** nginx serves web, `/api/` and `/socket.io/` all on `https://<host>`
+(docs on `docs.<host>`). Set every hostname-bearing value at once — root `CORS_ORIGIN`, web
+`NEXT_PUBLIC_API_URL`/`NEXT_PUBLIC_WS_URL`, mobile `API_BASE_URL`, nginx `server_name`:
+`./scripts/set-prod-domain.sh <host>` (currently the placeholder `sekar.surabaya.go.id`).
+
+**Still open before go-live:** real domain + TLS cert in `infra/certs/`; a production Google Maps key
+(web `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` is absent, mobile `GOOGLE_MAPS_API_KEY` empty — maps won't
+render until set); FCM stays `FCM_ENABLED=false` until a Firebase service account is on the host.
 
 ## 7. Rotation
 

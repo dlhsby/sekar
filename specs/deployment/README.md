@@ -37,7 +37,7 @@ It walks the four scenarios end-to-end — **run locally → obtain keys → dep
 | Where | laptop | AWS EC2 (sole tenant, dlhsby box) | pemkot server (Win/Linux) |
 | Compose file | `infra/` dev | `infra/compose.staging.yml` | `docker-compose.prod.yml` |
 | Env file | `.env.local` (per workspace) | `/opt/sekar/.env` (from SSM) | `.env.production` (root) |
-| Object storage | **MinIO** (in `infra/`) | **AWS S3** (instance role) | **MinIO** (in `docker-compose.prod.yml`) |
+| Object storage | **MinIO-compatible** `pgsty/silo` (in `infra/`) | **AWS S3** (instance role) | **MinIO-compatible** `pgsty/silo` (in `docker-compose.prod.yml`; upstream `minio/*` images are no longer published) |
 | Database | local Docker Postgres | **shared RDS** → `sekar_staging` | compose Postgres |
 | Redis | Docker | **in-stack container** | in-stack container |
 | Seeder | `db:seed` (destructive) | `db:seed:staging:prod` | `db:seed:production:prod` (non-destructive) |
@@ -256,15 +256,26 @@ sudo ufw allow 22,80,443/tcp && sudo ufw enable
 ```bash
 git clone <repo-url> sekar && cd sekar && git checkout main
 ```
-No host `npm install` — the Docker images build their own dependencies.
+No host `npm install` — the Docker images build their own dependencies. The one host tool needed
+is **dotenvx** (decrypts the committed env files):
+```bash
+curl -sfS https://dotenvx.sh | sudo sh && dotenvx --version
+```
 
 ### E.3 Configure environment
 
-Everything is driven by one root file, `.env.production` (gitignored):
+The stack is driven by the root **`.env.production`, committed encrypted** (plus
+`apps/web/.env.production` / `apps/mobile/.env.production` for the client builds). Secrets are
+already generated (DB password, JWT secrets, MinIO creds, superadmin seed password), so a deploy
+needs only the private key (§E.5) and these one-time steps on a workstation, committed to git:
+
 ```bash
-cp .env.production.example .env.production
+./scripts/set-prod-domain.sh sekar.example.go.id          # CORS, web API/WS URLs, mobile API URL, nginx server_name
+dotenvx set NEXT_PUBLIC_GOOGLE_MAPS_API_KEY <key> -f apps/web/.env.production
+dotenvx set GOOGLE_MAPS_API_KEY <key> -f apps/mobile/.env.production
 ```
-Set **every** `<...>` placeholder. Minimum to change:
+Change any other value with `dotenvx set <KEY> <value> -f <file>` (re-encrypts in place). For
+reference, the variables that matter:
 
 | Variable | What to set |
 |----------|-------------|
@@ -275,7 +286,7 @@ Set **every** `<...>` placeholder. Minimum to change:
 | `CORS_ORIGIN` | `https://sekar.example.com` |
 | `NEXT_PUBLIC_API_URL` | `https://sekar.example.com` (baked into the web build) |
 | `NEXT_PUBLIC_WS_URL` | `wss://sekar.example.com` |
-| `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | Your Google Maps API key (maps fail to render without it) |
+| `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | Your Google Maps API key, in `apps/web/.env.production` (maps fail to render without it) |
 | `FCM_ENABLED` | `false` until Firebase is set up (§B / [`credentials-setup.md`](credentials-setup.md)) |
 
 > **`JWT_SECRET` is a deploy invariant.** Every issued access and refresh token is signed with it, so
@@ -310,9 +321,15 @@ Renewal: re-copy after `certbot renew` (the `certbot-webroot` volume + the Nginx
 
 ### E.5 Build & start the stack
 
+`.env.production` is committed **encrypted**, so every compose command goes through `dotenvx run`
+(it decrypts the values compose interpolates for Postgres/MinIO). Plain `docker compose
+--env-file .env.production` would hand them the `encrypted:…` ciphertext. Export the key once per shell;
+see [`encrypted-secrets.md`](encrypted-secrets.md) for where it lives:
+
 ```bash
-docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
-docker compose --env-file .env.production -f docker-compose.prod.yml ps      # all services healthy?
+export DOTENV_PRIVATE_KEY_PRODUCTION=<private key>   # never commit; keep in a password manager
+dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml up -d --build
+dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml ps      # all services healthy?
 ```
 First boot order is handled by healthcheck `depends_on`: postgres + redis + minio come up, `minio-init` creates the media bucket and exits, then backend, then web, then nginx.
 
@@ -320,13 +337,13 @@ First boot order is handled by healthcheck `depends_on`: postgres + redis + mini
 
 The backend never auto-syncs or auto-migrates in production (`DATABASE_SYNCHRONIZE=false`, `DATABASE_MIGRATIONS_RUN=false`). Run migrations explicitly once the backend container is up:
 ```bash
-docker compose --env-file .env.production -f docker-compose.prod.yml exec backend npm run migration:run:prod
+dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml exec backend npm run migration:run:prod
 ```
 > **Use the `:prod` script, not `migration:run`.** The production image is `npm prune --production`d, so `ts-node`/`tsconfig-paths` are absent — the plain `migration:run` will fail. The `:prod` variants run the **compiled** `dist/src/database/...` via the TypeORM CLI. On a brand-new DB the backend logs a few harmless "relation … does not exist" cron warnings until this step completes — restart the backend afterwards for a clean log.
 
 **First-run reference data** (rayons, shift definitions, kecamatans, admin users — non-destructive):
 ```bash
-docker compose --env-file .env.production -f docker-compose.prod.yml exec \
+dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml exec \
   -e PROD_ADMIN_PASSWORD=... -e PROD_SUPERADMIN_PASSWORD=... -e PROD_ADMIN_SYSTEM_PASSWORD=... \
   backend npm run db:seed:production:prod
 ```
@@ -380,13 +397,13 @@ Migrations, seeding variants, **backup & restore**, **rollback**, health checks,
 Quick reference:
 ```bash
 # Nightly DB backup
-docker compose --env-file .env.production -f docker-compose.prod.yml exec -T postgres \
+dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml exec -T postgres \
   pg_dump -U "$DATABASE_USER" "$DATABASE_NAME" | gzip > backup-$(date +%F).sql.gz
 # Update to a new release
-git pull && docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
-docker compose --env-file .env.production -f docker-compose.prod.yml exec backend npm run migration:run:prod
+git pull && dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml up -d --build
+dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml exec backend npm run migration:run:prod
 # Logs
-docker compose --env-file .env.production -f docker-compose.prod.yml logs -f backend
+dotenvx run -f .env.production -- docker compose -f docker-compose.prod.yml logs -f backend
 ```
 **RTO/RPO:** nightly `pg_dump` → RPO ≤ 24h; redeploy + restore → RTO ≈ 30 min. For tighter RPO use streaming replication or a managed DB with PITR (Appendix A).
 
