@@ -149,7 +149,7 @@ Connect to the PostgreSQL database via psql:
 # Production (RDS)
 docker run -it --rm \
   -e PGPASSWORD=$DATABASE_PASSWORD \
-  postgres:14-alpine \
+  postgres:15-alpine \
   psql -h $DATABASE_HOST -U sekar_admin -d sekar_db
 
 # Development (local container)
@@ -241,7 +241,7 @@ pg_dump -h $DATABASE_HOST -U sekar_admin -d sekar_db | gzip > backup-$(date +%F-
 # From EC2 (with credentials in .env.production)
 docker run --rm \
   -e PGPASSWORD=$DATABASE_PASSWORD \
-  postgres:14-alpine \
+  postgres:15-alpine \
   sh -c 'pg_dump -h $DATABASE_HOST -U sekar_admin -d sekar_db | gzip > /dev/stdout' > backup.sql.gz
 ```
 
@@ -257,6 +257,24 @@ For MinIO (development/self-hosted):
 - Or use MinIO's native backup: `mc mirror minio-alias/sekar-media backup-dir`
 
 ### Restore Procedure
+
+**Seeding on-prem from a staging backup.** Staging RDS runs **PostgreSQL 15**, so the on-prem
+`postgres` service is pinned to `postgres:15-alpine` — a v15 dump will not restore into an older
+major. Staging dumps come from the box's `sekar-backup.service` (`pg_dump -Fc -Z6 --no-owner --no-acl`)
+and land in `s3://sekar-db-backups-<account>/nightly/`; run `systemctl start sekar-backup.service`
+via SSM for a fresh one. Media lives in `s3://sekar-media-staging-id/` (`aws s3 sync` it locally; keep the key prefixes — DB rows reference them).
+
+```bash
+# DB: custom-format dump → pg_restore (not psql). Run as the app user so it owns the tables.
+docker cp sekar-<stamp>.dump sekar-postgres-prod:/tmp/
+docker exec sekar-postgres-prod pg_restore -U "$DATABASE_USER" -d "$DATABASE_NAME" \
+  --no-owner --no-acl -j 2 /tmp/sekar-<stamp>.dump
+# If you restore as a superuser instead, the tables end up owned by it and later migrations fail
+# on ALTER TABLE: GRANT <app_role> TO <superuser>; then REASSIGN OWNED BY <superuser> TO <app_role>;
+
+# Media: mirror the synced folder into MinIO (bucket name = AWS_S3_BUCKET in .env.production)
+mc mirror ./media/ prod-minio/<bucket>/
+```
 
 **Production (On-Prem, from pg_dump):**
 
@@ -986,7 +1004,7 @@ docker container prune -f
 # Test RDS connectivity (if using AWS RDS)
 docker run --rm \
   -e PGPASSWORD=$DATABASE_PASSWORD \
-  postgres:14-alpine \
+  postgres:15-alpine \
   psql -h $DATABASE_HOST -U sekar_admin -d sekar_db -c "SELECT version();"
 
 # Test Redis (if using external Redis)

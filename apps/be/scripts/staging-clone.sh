@@ -15,7 +15,7 @@
 #   2. Opens an SSM port-forward through the EC2 box to the (private) RDS instance.
 #   3. pg_dump -Fc through the tunnel.
 #   4. Restores into a THROWAWAY postgres:15-alpine container (staging RDS is 15.17;
-#      local infra pins postgres:14, which cannot read a v15 dump).
+#      a v15 dump cannot restore into an older major).
 #   5. Runs the baseline census.
 #
 # Your dev database (sekar-postgres) is never touched.

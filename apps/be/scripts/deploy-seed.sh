@@ -50,7 +50,7 @@ echo ""
 echo "🔍 Testing database connection..."
 docker run --rm \
   -e PGPASSWORD=$DATABASE_PASSWORD \
-  postgres:14-alpine \
+  postgres:15-alpine \
   psql -h $DATABASE_HOST -p $DATABASE_PORT -U $DATABASE_USER -d $DATABASE_NAME \
   -c "SELECT version();" > /dev/null 2>&1
 
@@ -67,7 +67,7 @@ echo ""
 echo "🔍 Checking migration status..."
 MIGRATION_COUNT=$(docker run --rm \
   -e PGPASSWORD=$DATABASE_PASSWORD \
-  postgres:14-alpine \
+  postgres:15-alpine \
   psql -h $DATABASE_HOST -p $DATABASE_PORT -U $DATABASE_USER -d $DATABASE_NAME \
   -t -c "SELECT COUNT(*) FROM typeorm_migrations;" 2>/dev/null | xargs)
 
@@ -84,7 +84,7 @@ echo ""
 echo "🔍 Verifying database schema..."
 TABLES_COUNT=$(docker run --rm \
   -e PGPASSWORD=$DATABASE_PASSWORD \
-  postgres:14-alpine \
+  postgres:15-alpine \
   psql -h $DATABASE_HOST -p $DATABASE_PORT -U $DATABASE_USER -d $DATABASE_NAME \
   -t -c "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';" | xargs)
 
@@ -101,7 +101,7 @@ echo ""
 echo "🔍 Checking for existing data..."
 USER_COUNT=$(docker run --rm \
   -e PGPASSWORD=$DATABASE_PASSWORD \
-  postgres:14-alpine \
+  postgres:15-alpine \
   psql -h $DATABASE_HOST -p $DATABASE_PORT -U $DATABASE_USER -d $DATABASE_NAME \
   -t -c "SELECT COUNT(*) FROM users;" 2>/dev/null | xargs)
 
@@ -189,7 +189,7 @@ echo ""
 echo "🔍 Verifying seeded data..."
 docker run --rm \
   -e PGPASSWORD=$DATABASE_PASSWORD \
-  postgres:14-alpine \
+  postgres:15-alpine \
   psql -h $DATABASE_HOST -p $DATABASE_PORT -U $DATABASE_USER -d $DATABASE_NAME \
   -c "SELECT
     (SELECT COUNT(*) FROM users) as users,
